@@ -2,7 +2,7 @@
 # Hardened multi-stage, non-root Dockerfile for @campus/web (React 19 + Vite -> unprivileged NGINX)
 # Build context: repository root
 
-FROM node:22.13.1-alpine3.21 AS builder
+FROM node:25.2.1-alpine3.21 AS builder
 WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY frontend/package.json ./frontend/
