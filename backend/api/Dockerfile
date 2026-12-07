@@ -2,7 +2,7 @@
 # Hardened multi-stage, non-root Dockerfile for @campus/api (Node.js 22)
 # Build context: repository root
 
-FROM node:22.13.1-alpine3.21 AS deps-all
+FROM node:25.2.1-alpine3.21 AS deps-all
 WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY backend/api/package.json ./backend/api/
@@ -16,7 +16,7 @@ COPY backend/api/src ./backend/api/src
 RUN npx prisma generate --schema=./database/schema.prisma \
   && npm --workspace=@campus/api run build
 
-FROM node:22.13.1-alpine3.21 AS deps-prod
+FROM node:25.2.1-alpine3.21 AS deps-prod
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json* ./
@@ -38,7 +38,7 @@ USER node
 CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy --schema=./database/schema.prisma && ./node_modules/.bin/tsx database/seed.ts"]
 
 # Minimal hardened non-root runtime stage
-FROM node:22.13.1-alpine3.21 AS runner
+FROM node:25.2.1-alpine3.21 AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=4000
