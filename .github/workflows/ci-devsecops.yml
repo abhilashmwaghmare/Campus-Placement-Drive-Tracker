@@ -213,7 +213,7 @@ jobs:
           category: trivy-${{ matrix.service }}
 
       - name: Generate CycloneDX SBOM
-        uses: anchore/sbom-action@v0.18.0
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: ${{ env.REGISTRY }}/${{ github.repository_owner }}/campus-placement-${{ matrix.service }}:${{ github.sha }}
           format: cyclonedx-json
