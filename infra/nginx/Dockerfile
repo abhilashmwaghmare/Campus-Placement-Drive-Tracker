@@ -2,7 +2,7 @@
 # Hardened non-root NGINX Reverse Proxy (UID 101, port 8080)
 # Build context: repository root
 
-FROM nginxinc/nginx-unprivileged:1.27.3-alpine
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine
 
 USER 101
 
