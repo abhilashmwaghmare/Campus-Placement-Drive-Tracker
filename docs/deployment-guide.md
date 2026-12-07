@@ -326,6 +326,8 @@ Once your stack is running locally (`http://localhost:8080`) or on EC2 (`http://
 4. In **Tab 1**, click **`+ New Drive`** (or register a student / change a stage from `SHORTLISTED` → `OFFERED`).
 5. Watch **Tab 2** update instantaneously (Socket.IO + Redis 7 Pub/Sub) AND watch the **Live Worker Event Feed** on the right log the BullMQ job with its `req:<8-chars>` correlation ID!
 
+![Expected Live Dashboard Output](assets/live-dashboard-preview.png)
+
 ### 8.2 CLI Output Checks (Linux/macOS/Git Bash or PowerShell)
 ```bash
 # 1. Check all containers are healthy (db-migrate should be Exited (0))

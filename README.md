@@ -2,6 +2,10 @@
 
 Production-grade full-stack + DevSecOps reference platform built with **React 19 / TypeScript**, **Node.js 22 (Express + Socket.IO + Redis 7 Pub/Sub adapter)**, **BullMQ Worker**, **PostgreSQL 16 (Prisma)**, **NGINX Reverse Proxy** (2 API replicas), **Kubernetes (`k3d` / Free-Tier EC2 `k3s` + Helm + NetworkPolicies + HPA + ArgoCD)**, **GitHub Actions DevSecOps** (Gitleaks, SonarCloud, Checkov, Trivy `CRITICAL` gate, CycloneDX SBOM), **AWS Free-Tier Terraform (`t3.micro` + 2 GB swap + `$5` budget alarm)**, and **Prometheus / Grafana / Loki / Grafana Cloud Alloy**.
 
+## Live Preview (`http://localhost:8080` via NGINX Reverse Proxy)
+
+![Campus Placement & Drive Tracker Live Dashboard](docs/assets/live-dashboard-preview.png)
+
 ---
 
 ## Start Here — Frontend, Backend & Database Map (For Students)
