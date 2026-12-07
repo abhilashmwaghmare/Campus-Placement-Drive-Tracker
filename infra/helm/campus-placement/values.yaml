@@ -1,0 +1,125 @@
+global:
+  imagePullPolicy: IfNotPresent
+
+# Supply an out-of-band Secret name (recommended for GitOps/ArgoCD) OR pass
+# --set secrets.postgresPassword=<value> at deploy time. Never commit real secrets.
+existingSecret: ""
+secrets:
+  postgresUser: placement_user
+  postgresPassword: ""
+  postgresDb: campus_placement
+
+config:
+  nodeEnv: production
+  logLevel: info
+  corsOrigin: "http://localhost:8080"
+  workerConcurrency: "5"
+  shutdownTimeoutMs: "10000"
+
+api:
+  replicaCount: 2
+  image:
+    repository: campus-placement-api
+    tag: "1.0.0"
+  port: 4000
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+worker:
+  replicaCount: 1
+  image:
+    repository: campus-placement-worker
+    tag: "1.0.0"
+  metricsPort: 4002
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 300m
+      memory: 192Mi
+
+web:
+  replicaCount: 1
+  image:
+    repository: campus-placement-web
+    tag: "1.0.0"
+  port: 8080
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 150m
+      memory: 64Mi
+
+migrationJob:
+  enabled: true
+  # Set to true for direct `helm upgrade --install`; set to false for ArgoCD SyncWave orchestration
+  asHelmHook: true
+  image:
+    repository: campus-placement-migrator
+    tag: "1.0.0"
+  backoffLimit: 3
+  activeDeadlineSeconds: 180
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 256Mi
+
+postgres:
+  image:
+    repository: postgres
+    tag: "16.6-alpine3.21"
+  port: 5432
+  storageSize: 2Gi
+  storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 160Mi
+    limits:
+      cpu: 500m
+      memory: 320Mi
+
+redis:
+  image:
+    repository: redis
+    tag: "7.4.2-alpine3.21"
+  port: 6379
+  maxMemory: 64mb
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+
+ingress:
+  enabled: true
+  className: traefik
+  host: ""
+  annotations: {}
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 60
+
+networkPolicies:
+  enabled: true
+  ingressControllerNamespace: kube-system
+  monitoringNamespace: monitoring

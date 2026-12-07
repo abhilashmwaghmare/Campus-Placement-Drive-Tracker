@@ -1,0 +1,23 @@
+// Grafana Alloy config for AWS Free-Tier EC2 -> Grafana Cloud Free Tier offload (<96 MB RAM)
+// Never commit real Grafana Cloud tokens; inject via environment variables.
+
+prometheus.scrape "campus_services" {
+  targets = [
+    { "__address__" = "api-1:4000",  "service" = "api",    "replica" = "api-1" },
+    { "__address__" = "api-2:4000",  "service" = "api",    "replica" = "api-2" },
+    { "__address__" = "worker:4002", "service" = "worker", "replica" = "worker-1" },
+  ]
+  metrics_path    = "/metrics"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+prometheus.remote_write "grafana_cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_PROM_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_PROM_USER")
+      password = sys.env("GRAFANA_CLOUD_API_TOKEN")
+    }
+  }
+}

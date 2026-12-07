@@ -1,0 +1,322 @@
+# Phase 2 Production-Hardened Profiled Docker Compose
+# Profiles:
+#   core          -> postgres, redis, db-migrate, api-1, worker
+#   full          -> core + api-2, web, nginx (2-replica WS/API behind NGINX proxy)
+#   observability -> prometheus, grafana (opt-in; keep off on 1GB Free-Tier EC2 or use Grafana Cloud)
+#
+# Security & Free-Tier guarantees:
+#   - All container image tags strictly pinned to immutable versions
+#   - Every container runs as non-root UID with no-new-privileges
+#   - Read-only root filesystems + dropped capabilities on app & proxy tiers
+#   - Isolated frontend_net and backend_net (DB & Redis never reachable from edge)
+#   - Right-sized memory limits (~800MB total for 'full' -> fits t3.micro 1GB RAM + 2GB swap)
+
+x-node-hardening: &node-hardening
+  user: "1000:1000"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  stop_grace_period: 15s
+
+services:
+  postgres:
+    image: postgres:16.6-alpine3.21
+    container_name: campus-postgres
+    profiles: ["core", "full"]
+    user: "70:70"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-placement_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-campus_placement}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - backend_net
+    mem_limit: 220m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-placement_user} -d ${POSTGRES_DB:-campus_placement}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7.4.2-alpine3.21
+    container_name: campus-redis
+    profiles: ["core", "full"]
+    user: "999:999"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    networks:
+      - backend_net
+    mem_limit: 96m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  db-migrate:
+    build:
+      context: .
+      dockerfile: backend/api/Dockerfile
+      target: migrator
+    image: campus-placement-migrator:1.0.0
+    container_name: campus-db-migrate
+    profiles: ["core", "full"]
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-placement_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-campus_placement}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend_net
+    mem_limit: 192m
+
+  api-1:
+    <<: *node-hardening
+    build:
+      context: .
+      dockerfile: backend/api/Dockerfile
+      target: runner
+    image: campus-placement-api:1.0.0
+    container_name: campus-api-1
+    profiles: ["core", "full"]
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PORT: 4000
+      REPLICA_ID: api-1
+      DATABASE_URL: postgresql://${POSTGRES_USER:-placement_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-campus_placement}?schema=public
+      REDIS_URL: redis://redis:6379
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      SHUTDOWN_TIMEOUT_MS: 10000
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks:
+      - frontend_net
+      - backend_net
+    mem_limit: 140m
+
+  api-2:
+    <<: *node-hardening
+    build:
+      context: .
+      dockerfile: backend/api/Dockerfile
+      target: runner
+    image: campus-placement-api:1.0.0
+    container_name: campus-api-2
+    profiles: ["full"]
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PORT: 4000
+      REPLICA_ID: api-2
+      DATABASE_URL: postgresql://${POSTGRES_USER:-placement_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-campus_placement}?schema=public
+      REDIS_URL: redis://redis:6379
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      SHUTDOWN_TIMEOUT_MS: 10000
+    expose:
+      - "4000"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks:
+      - frontend_net
+      - backend_net
+    mem_limit: 140m
+
+  worker:
+    <<: *node-hardening
+    build:
+      context: .
+      dockerfile: backend/worker/Dockerfile
+      target: runner
+    image: campus-placement-worker:1.0.0
+    container_name: campus-worker
+    profiles: ["core", "full"]
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      WORKER_METRICS_PORT: 4002
+      WORKER_ID: worker-1
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-5}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-placement_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-campus_placement}?schema=public
+      REDIS_URL: redis://redis:6379
+      SHUTDOWN_TIMEOUT_MS: 10000
+    ports:
+      - "127.0.0.1:4002:4002"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks:
+      - backend_net
+    mem_limit: 128m
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: runner
+    image: campus-placement-web:1.0.0
+    container_name: campus-web
+    profiles: ["full"]
+    user: "101:101"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    expose:
+      - "8080"
+    networks:
+      - frontend_net
+    mem_limit: 32m
+
+  nginx:
+    build:
+      context: .
+      dockerfile: infra/nginx/Dockerfile
+    image: campus-placement-nginx:1.0.0
+    container_name: campus-nginx
+    profiles: ["full"]
+    user: "101:101"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    ports:
+      - "${PROXY_PORT:-8080}:8080"
+    depends_on:
+      api-1:
+        condition: service_healthy
+      api-2:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    networks:
+      - frontend_net
+    mem_limit: 48m
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: campus-prometheus
+    profiles: ["observability"]
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=24h"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/observability/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - backend_net
+    mem_limit: 160m
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: campus-grafana
+    profiles: ["observability"]
+    user: "472:472"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./infra/observability/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./infra/observability/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./infra/observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+      - loki
+    networks:
+      - backend_net
+    mem_limit: 160m
+
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: campus-loki
+    profiles: ["observability"]
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    volumes:
+      - ./infra/observability/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - lokidata:/loki
+    networks:
+      - backend_net
+    mem_limit: 128m
+
+networks:
+  frontend_net:
+    driver: bridge
+  backend_net:
+    driver: bridge
+    internal: false
+
+volumes:
+  pgdata:
+  redisdata:
+  promdata:
+  grafanadata:
+  lokidata:

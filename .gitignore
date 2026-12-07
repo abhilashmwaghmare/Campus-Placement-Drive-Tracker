@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+dist/
+**/dist/
+build/
+
+# Environment & secrets (never commit real secrets)
+.env
+.env.local
+.env.*.local
+
+# Logs & runtime
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Coverage & testing
+coverage/
+.nyc_output/
+
+# Terraform / K8s local state (future phases)
+*.tfstate
+*.tfstate.*
+.terraform/
+kubeconfig*

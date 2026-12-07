@@ -1,0 +1,103 @@
+# GitLab CI/CD Pipeline for Campus Placement & Drive Tracker
+# Zero JVM tools on EC2; all security & build stages run on stateless GitLab SaaS runners.
+# All container images strictly pinned.
+
+stages:
+  - secret-scan
+  - build-test
+  - iac-scan
+  - container-scan
+  - deploy
+
+variables:
+  DOCKER_TLS_CERTDIR: "/certs"
+  IMAGE_TAG: "${CI_COMMIT_SHORT_SHA}"
+
+gitleaks_scan:
+  stage: secret-scan
+  image:
+    name: zricethezav/gitleaks:v8.21.2
+    entrypoint: [""]
+  script:
+    - gitleaks detect --source . --verbose --no-git
+
+node_test_build:
+  stage: build-test
+  image: node:22.13.1-alpine3.21
+  script:
+    - npm install
+    - npm run db:generate
+    - npm run test
+    - npm run typecheck
+    - npm run build
+
+terraform_checkov_scan:
+  stage: iac-scan
+  image:
+    name: bridgecrew/checkov:3.2.369
+    entrypoint: [""]
+  script:
+    - checkov -d . --framework terraform dockerfile docker_compose --compact
+
+container_build_and_trivy:
+  stage: container-scan
+  image: docker:27.5.1-cli
+  services:
+    - name: docker:27.5.1-dind
+  parallel:
+    matrix:
+      - SERVICE: api
+        DOCKERFILE: backend/api/Dockerfile
+        TARGET: runner
+      - SERVICE: migrator
+        DOCKERFILE: backend/api/Dockerfile
+        TARGET: migrator
+      - SERVICE: worker
+        DOCKERFILE: backend/worker/Dockerfile
+        TARGET: runner
+      - SERVICE: web
+        DOCKERFILE: frontend/Dockerfile
+        TARGET: runner
+      - SERVICE: nginx
+        DOCKERFILE: infra/nginx/Dockerfile
+        TARGET: ""
+  before_script:
+    - echo "${CI_REGISTRY_PASSWORD}" | docker login "${CI_REGISTRY}" -u "${CI_REGISTRY_USER}" --password-stdin
+  script:
+    - |
+      IMG="${CI_REGISTRY_IMAGE}/campus-placement-${SERVICE}:${IMAGE_TAG}"
+      if [ -n "${TARGET}" ]; then
+        docker build --target "${TARGET}" -f "${DOCKERFILE}" -t "${IMG}" .
+      else
+        docker build -f "${DOCKERFILE}" -t "${IMG}" .
+      fi
+    - |
+      docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+        aquasec/trivy:0.59.1 image --severity CRITICAL --exit-code 1 --ignore-unfixed \
+        "${CI_REGISTRY_IMAGE}/campus-placement-${SERVICE}:${IMAGE_TAG}"
+    - |
+      if [ "${CI_COMMIT_BRANCH}" = "main" ]; then
+        docker push "${CI_REGISTRY_IMAGE}/campus-placement-${SERVICE}:${IMAGE_TAG}"
+      fi
+
+deploy_ec2_free_tier:
+  stage: deploy
+  image: alpine:3.21
+  when: manual
+  only:
+    - main
+  before_script:
+    - apk add --no-cache openssh-client
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - echo "${EC2_SSH_PRIVATE_KEY}" | tr -d '\r' > ~/.ssh/id_ed25519
+    - chmod 600 ~/.ssh/id_ed25519
+    - ssh-keyscan -H "${EC2_HOST}" >> ~/.ssh/known_hosts
+  script:
+    - |
+      ssh -i ~/.ssh/id_ed25519 "ubuntu@${EC2_HOST}" '
+        set -euo pipefail
+        cd /opt/campus-placement
+        git pull --ff-only origin main
+        docker compose --profile full up -d --build
+        docker compose --profile full ps
+      '

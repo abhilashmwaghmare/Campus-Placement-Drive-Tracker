@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules
+**/node_modules
+dist
+**/dist
+coverage
+*.log
+docs
+labs
+infra/terraform
+infra/k8s
+docker-compose*.yml
+README.md

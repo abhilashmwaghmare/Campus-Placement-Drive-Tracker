@@ -1,0 +1,13 @@
+apiVersion: v2
+name: campus-placement
+description: Real-time Campus Placement & Drive Tracker (React 19, Node 22, Socket.IO, BullMQ, PostgreSQL 16, Redis 7)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - nodejs
+  - react
+  - socketio
+  - bullmq
+  - postgresql
+  - redis

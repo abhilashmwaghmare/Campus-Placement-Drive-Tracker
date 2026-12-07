@@ -1,0 +1,44 @@
+{
+  "name": "campus-placement-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time Campus Placement & Drive Tracker (React 19, Node 22, Socket.IO, BullMQ, PostgreSQL 16, Redis 7)",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "frontend",
+    "backend/*"
+  ],
+  "prisma": {
+    "schema": "database/schema.prisma",
+    "seed": "tsx database/seed.ts"
+  },
+  "scripts": {
+    "infra:up": "docker compose -f docker-compose.dev.yml up -d",
+    "infra:down": "docker compose -f docker-compose.dev.yml down",
+    "compose:core": "docker compose --profile core up -d --build",
+    "compose:full": "docker compose --profile full up -d --build",
+    "compose:obs": "docker compose --profile full --profile observability up -d --build",
+    "compose:down": "docker compose --profile full --profile observability down",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:seed": "tsx database/seed.ts",
+    "dev:api": "npm --workspace=@campus/api run dev",
+    "dev:worker": "npm --workspace=@campus/worker run dev",
+    "dev:web": "npm --workspace=@campus/web run dev",
+    "build": "npm run db:generate && npm --workspace=@campus/api run build && npm --workspace=@campus/worker run build && npm --workspace=@campus/web run build",
+    "test": "npm --workspace=@campus/api run test",
+    "typecheck": "npm --workspace=@campus/api run typecheck && npm --workspace=@campus/worker run typecheck && npm --workspace=@campus/web run typecheck"
+  },
+  "dependencies": {
+    "@prisma/client": "6.3.1"
+  },
+  "devDependencies": {
+    "prisma": "6.3.1",
+    "tsx": "4.19.3",
+    "typescript": "5.7.3"
+  }
+}

@@ -1,0 +1,238 @@
+name: DevSecOps CI/CD Pipeline
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+  security-events: write
+  packages: write
+
+concurrency:
+  group: devsecops-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22.13.1"
+  TERRAFORM_VERSION: "1.10.5"
+  HELM_VERSION: "3.17.0"
+  REGISTRY: ghcr.io
+
+jobs:
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks secret detection
+        uses: gitleaks/gitleaks-action@v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-test-sast:
+    name: Build, Typecheck & SonarCloud SAST
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install workspace dependencies
+        run: npm install
+
+      - name: Generate Prisma client, test, typecheck & build all workspaces
+        run: |
+          npm run db:generate
+          npm run test
+          npm run typecheck
+          npm run build
+
+      - name: Run SonarCloud SAST (when SONAR_TOKEN is configured)
+        if: ${{ secrets.SONAR_TOKEN != '' }}
+        uses: SonarSource/sonarqube-scan-action@v4.2.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  iac-policy-scan:
+    name: Terraform Validate, Helm Lint & Checkov IaC Scan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3.1.2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Validate Free-Tier EC2 Terraform (apply-ready)
+        working-directory: infra/terraform/free-tier-ec2
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate Enterprise Cloud-Prod Terraform (validated-only, never applied)
+        working-directory: infra/terraform/cloud-prod
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+
+      - name: Enforce Zero Paid EKS / NAT Gateway in Free-Tier Module
+        run: |
+          if grep -rnE "aws_nat_gateway|aws_eks_cluster|multi_az\s*=\s*true" infra/terraform/free-tier-ec2/; then
+            echo "ERROR: Paid NAT Gateway, EKS, or Multi-AZ RDS detected in free-tier-ec2!"
+            exit 1
+          fi
+
+      - name: Setup Helm & lint chart
+        uses: azure/setup-helm@v4.3.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Lint Helm chart
+        run: |
+          helm lint infra/helm/campus-placement --set existingSecret=campus-placement-secrets
+          helm template campus-placement infra/helm/campus-placement --set existingSecret=campus-placement-secrets > /tmp/rendered-k8s.yaml
+
+      - name: Run Checkov IaC Security Scan (Terraform, Dockerfile, Compose, K8s)
+        uses: bridgecrewio/checkov-action@v12.3137.0
+        with:
+          directory: .
+          framework: terraform,dockerfile,docker_compose,kubernetes
+          output_format: cli,sarif
+          output_file_path: console,checkov.sarif
+          soft_fail: false
+
+      - name: Upload Checkov SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3.28.1
+        with:
+          sarif_file: checkov.sarif
+          category: checkov-iac
+
+  container-build-trivy-sbom:
+    name: Build, Trivy CRITICAL Gate & SBOM (${{ matrix.service }})
+    needs: [secret-scan, build-test-sast, iac-policy-scan]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api
+            dockerfile: backend/api/Dockerfile
+            target: runner
+          - service: migrator
+            dockerfile: backend/api/Dockerfile
+            target: migrator
+          - service: worker
+            dockerfile: backend/worker/Dockerfile
+            target: runner
+          - service: web
+            dockerfile: frontend/Dockerfile
+            target: runner
+          - service: nginx
+            dockerfile: infra/nginx/Dockerfile
+            target: ""
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3.9.0
+
+      - name: Login to GitHub Container Registry (main branch pushes)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3.3.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build container image locally for scanning
+        uses: docker/build-push-action@v6.13.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          load: true
+          push: false
+          tags: ${{ env.REGISTRY }}/${{ github.repository_owner }}/campus-placement-${{ matrix.service }}:${{ github.sha }}
+
+      - name: Trivy Vulnerability Gate (FAIL on CRITICAL CVEs)
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ github.repository_owner }}/campus-placement-${{ matrix.service }}:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL
+
+      - name: Trivy SARIF report (HIGH & CRITICAL)
+        if: always()
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ github.repository_owner }}/campus-placement-${{ matrix.service }}:${{ github.sha }}
+          format: sarif
+          output: trivy-${{ matrix.service }}.sarif
+          severity: HIGH,CRITICAL
+
+      - name: Upload Trivy SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3.28.1
+        with:
+          sarif_file: trivy-${{ matrix.service }}.sarif
+          category: trivy-${{ matrix.service }}
+
+      - name: Generate CycloneDX SBOM
+        uses: anchore/sbom-action@v0.18.0
+        with:
+          image: ${{ env.REGISTRY }}/${{ github.repository_owner }}/campus-placement-${{ matrix.service }}:${{ github.sha }}
+          format: cyclonedx-json
+          output-file: sbom-${{ matrix.service }}.cdx.json
+          upload-artifact: false
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4.6.0
+        with:
+          name: sbom-${{ matrix.service }}
+          path: sbom-${{ matrix.service }}.cdx.json
+          retention-days: 30
+
+      - name: Push scanned image to GHCR (main branch only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6.13.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ github.repository_owner }}/campus-placement-${{ matrix.service }}:${{ github.sha }}

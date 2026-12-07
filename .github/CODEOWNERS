@@ -1,0 +1,23 @@
+# Enterprise Code Ownership Map
+# Replace team handles with your GitHub organization teams.
+
+# Default owners
+*                                       @org/platform-engineering
+
+# Application code
+/frontend/                              @org/frontend-team
+/backend/api/                           @org/backend-team
+/backend/worker/                        @org/backend-team
+/database/                              @org/backend-team @org/dba-team
+
+# Platform, Kubernetes, GitOps & Cloud Infrastructure (strict SRE review required)
+/infra/nginx/                           @org/platform-sre
+/infra/helm/                            @org/platform-sre
+/infra/k8s/                             @org/platform-sre
+/infra/gitops/                          @org/platform-sre
+/infra/terraform/                       @org/platform-sre @org/security-team
+/infra/observability/                   @org/platform-sre
+
+# CI/CD Security Gates & Policies
+/.github/workflows/                     @org/platform-sre @org/security-team
+/SECURITY.md                            @org/security-team

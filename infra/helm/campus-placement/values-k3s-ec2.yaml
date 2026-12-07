@@ -1,0 +1,58 @@
+# AWS Free-Tier EC2 t3.micro (1 GB RAM + 2 GB swap) right-sized values override
+# Usage: helm upgrade --install campus-placement infra/helm/campus-placement -f infra/helm/campus-placement/values-k3s-ec2.yaml
+
+api:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      cpu: 300m
+      memory: 160Mi
+
+worker:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 80Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+web:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 15m
+      memory: 24Mi
+    limits:
+      cpu: 100m
+      memory: 48Mi
+
+postgres:
+  storageSize: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 224Mi
+
+redis:
+  maxMemory: 48mb
+  resources:
+    requests:
+      cpu: 25m
+      memory: 48Mi
+    limits:
+      cpu: 150m
+      memory: 96Mi
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 65

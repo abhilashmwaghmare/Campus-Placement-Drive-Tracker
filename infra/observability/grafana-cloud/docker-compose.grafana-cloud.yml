@@ -1,0 +1,32 @@
+# Free-Tier EC2 Observability Offload via Grafana Alloy -> Grafana Cloud Free Tier
+# Usage:
+#   docker compose -f docker-compose.yml -f infra/observability/grafana-cloud/docker-compose.grafana-cloud.yml --profile full up -d
+# Consumes <96 MB RAM instead of ~450 MB for local Prometheus + Grafana + Loki.
+
+services:
+  alloy:
+    image: grafana/alloy:v1.6.1
+    container_name: campus-alloy
+    profiles: ["full"]
+    user: "473:473"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    command:
+      - "run"
+      - "/etc/alloy/config.alloy"
+      - "--storage.path=/tmp/alloy"
+    environment:
+      GRAFANA_CLOUD_PROM_URL: ${GRAFANA_CLOUD_PROM_URL:?Set GRAFANA_CLOUD_PROM_URL in .env}
+      GRAFANA_CLOUD_PROM_USER: ${GRAFANA_CLOUD_PROM_USER:?Set GRAFANA_CLOUD_PROM_USER in .env}
+      GRAFANA_CLOUD_API_TOKEN: ${GRAFANA_CLOUD_API_TOKEN:?Set GRAFANA_CLOUD_API_TOKEN in .env}
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+    networks:
+      - backend_net
+    mem_limit: 96m

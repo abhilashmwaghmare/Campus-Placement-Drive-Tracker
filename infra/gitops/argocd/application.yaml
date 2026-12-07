@@ -1,0 +1,38 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: campus-placement
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: campus-placement
+  source:
+    repoURL: https://github.com/abhilashmwaghmare/Campus-Placement-Drive-Tracker.git
+    targetRevision: main
+    path: infra/helm/campus-placement
+    helm:
+      releaseName: campus-placement
+      valueFiles:
+        - values.yaml
+      parameters:
+        - name: existingSecret
+          value: campus-placement-secrets
+        - name: migrationJob.asHelmHook
+          value: "false"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: campus-placement
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
