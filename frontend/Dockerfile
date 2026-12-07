@@ -11,7 +11,7 @@ RUN npm install --workspace=@campus/web --include-workspace-root
 COPY frontend ./frontend
 RUN npm --workspace=@campus/web run build
 
-FROM nginxinc/nginx-unprivileged:1.27.3-alpine AS runner
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine AS runner
 USER 101
 
 COPY --chown=101:101 frontend/nginx.conf /etc/nginx/nginx.conf
