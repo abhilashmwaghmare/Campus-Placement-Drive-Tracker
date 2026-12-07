@@ -2,7 +2,7 @@
 # Hardened multi-stage, non-root Dockerfile for @campus/worker (Node.js 22 BullMQ)
 # Build context: repository root
 
-FROM node:22.13.1-alpine3.21 AS deps-all
+FROM node:25.2.1-alpine3.21 AS deps-all
 WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY backend/worker/package.json ./backend/worker/
@@ -16,7 +16,7 @@ COPY backend/worker/src ./backend/worker/src
 RUN npx prisma generate --schema=./database/schema.prisma \
   && npm --workspace=@campus/worker run build
 
-FROM node:22.13.1-alpine3.21 AS deps-prod
+FROM node:25.2.1-alpine3.21 AS deps-prod
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json* ./
@@ -27,7 +27,7 @@ RUN npm install --workspace=@campus/worker --include-workspace-root --omit=dev \
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
 
-FROM node:22.13.1-alpine3.21 AS runner
+FROM node:25.2.1-alpine3.21 AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     WORKER_METRICS_PORT=4002
